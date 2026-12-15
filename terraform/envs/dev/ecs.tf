@@ -183,6 +183,9 @@ resource "aws_ecs_task_definition" "app" {
       readonlyRootFilesystem = true # nothing (including an attacker) can write to the container's disk
       portMappings           = [{ containerPort = 3000, protocol = "tcp" }]
       environment            = [{ name = "APP_VERSION", value = var.app_image_tag }]
+      # Secret injected at startup by ECS from Secrets Manager. The task definition
+      # only holds the secret's ARN (its address), never the value itself.
+      secrets = [{ name = "APP_SECRET", valueFrom = aws_secretsmanager_secret.app.arn }]
       logConfiguration = {
         logDriver = "awslogs"
         options = {

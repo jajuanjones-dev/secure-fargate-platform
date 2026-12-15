@@ -10,3 +10,4 @@ Screenshots proving each control works. Account IDs and emails may be covered.
 | `06-security-hub-org.png` | Security Hub findings from several accounts in the Security account |
 | `07-alert-email.png` | A high-severity GuardDuty finding emailed through EventBridge and SNS |
 | `08-app-live.png` | The app served through the ALB from private Fargate tasks |
+| `09-waf-blocks.png` | WAF allows normal traffic (200) and blocks SQL injection and XSS (403) |

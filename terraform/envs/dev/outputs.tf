@@ -19,3 +19,8 @@ output "app_url" {
   description = "Open this in your browser once the tasks are healthy"
   value       = "http://${aws_lb.app.dns_name}"
 }
+
+output "jenkins_instance_id" {
+  description = "Use with Session Manager: no SSH, no open ports"
+  value       = aws_instance.jenkins.id
+}
