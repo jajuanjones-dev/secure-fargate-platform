@@ -6,7 +6,9 @@
 //   2. Build   : docker build (native ARM64 on the Graviton Jenkins server)
 //   3. Push    : borrow the push-only role and push to ECR (skips if the tag exists,
 //                because tags are immutable)
-// Step 20 will add: Terraform deploy to dev -> manual approval -> prod.
+//   4. Deploy  : borrow the deployer role and run Terraform with the new image tag
+//   5. Smoke   : wait until the live dev site reports the new version
+// Step 20b will add: manual approval -> prod.
 // =====================================================================
 pipeline {
   agent any
@@ -64,6 +66,48 @@ pipeline {
             docker push "${ECR_REPO}:${IMAGE_TAG}"
           fi
         '''
+      }
+    }
+
+    stage('Deploy to dev') {
+      environment {
+        AWS_PROFILE = 'sfp-deployer' // borrowed badge: can deploy the dev stack, can't change its own permissions
+      }
+      steps {
+        dir('terraform/envs/dev') {
+          sh '''
+            set -e
+            aws sts get-caller-identity --query Arn --output text
+            terraform init -input=false
+            terraform plan -input=false -var "app_image_tag=${IMAGE_TAG}" -out=tfplan
+            terraform apply -input=false tfplan
+          '''
+        }
+      }
+    }
+
+    stage('Smoke test dev') {
+      environment {
+        AWS_PROFILE = 'sfp-deployer'
+      }
+      steps {
+        dir('terraform/envs/dev') {
+          sh '''
+            set -e
+            APP_URL=$(terraform output -raw app_url)
+            echo "Checking ${APP_URL} for version ${IMAGE_TAG}"
+            for i in $(seq 1 30); do
+              if curl -fsS "${APP_URL}/" | grep -q "Version: ${IMAGE_TAG}"; then
+                echo "Dev is serving ${IMAGE_TAG}"
+                exit 0
+              fi
+              echo "Waiting for ECS to roll out the new version... (${i}/30)"
+              sleep 20
+            done
+            echo "Dev never served ${IMAGE_TAG}: failing the pipeline"
+            exit 1
+          '''
+        }
       }
     }
   }
