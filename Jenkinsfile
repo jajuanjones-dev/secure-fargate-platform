@@ -8,7 +8,9 @@
 //                because tags are immutable)
 //   4. Deploy  : borrow the deployer role and run Terraform with the new image tag
 //   5. Smoke   : wait until the live dev site reports the new version
-// Step 20b will add: manual approval -> prod.
+//   6. Approve : a named human must approve before anything is promoted
+//   7. Promote : tag the tested image as prod-<sha> (approved for prod).
+//                Deploying it to the prod account is the next phase.
 // =====================================================================
 pipeline {
   agent any
@@ -16,7 +18,7 @@ pipeline {
   options {
     disableConcurrentBuilds()                       // one run at a time
     buildDiscarder(logRotator(numToKeepStr: '20'))  // keep the last 20 runs
-    timeout(time: 30, unit: 'MINUTES')              // never hang forever
+    timeout(time: 90, unit: 'MINUTES')              // never hang forever (includes time waiting for approval)
   }
 
   // Jenkins has no open ports, so it checks GitHub for new commits every ~5 minutes
@@ -108,6 +110,38 @@ pipeline {
             exit 1
           '''
         }
+      }
+    }
+
+    stage('Approve for prod') {
+      options {
+        timeout(time: 60, unit: 'MINUTES') // no approval within an hour = the run stops, nothing promoted
+      }
+      steps {
+        input message: "Dev is serving ${env.IMAGE_TAG}. Promote this exact image to prod?",
+              ok: 'Approve',
+              submitter: 'jjones' // only this named user can approve
+      }
+    }
+
+    stage('Promote image') {
+      environment {
+        AWS_PROFILE = 'sfp-ci-push'
+      }
+      steps {
+        sh '''
+          set -e
+          # Promotion = add a "prod-" tag to the SAME image that passed dev. No rebuild:
+          # what was tested is byte-for-byte what gets promoted.
+          if aws ecr describe-images --repository-name sfp-app --image-ids imageTag="prod-${IMAGE_TAG}" >/dev/null 2>&1; then
+            echo "prod-${IMAGE_TAG} already exists"
+          else
+            MANIFEST=$(aws ecr batch-get-image --repository-name sfp-app \
+              --image-ids imageTag="${IMAGE_TAG}" --query 'images[0].imageManifest' --output text)
+            aws ecr put-image --repository-name sfp-app --image-tag "prod-${IMAGE_TAG}" --image-manifest "$MANIFEST" >/dev/null
+          fi
+          echo "Approved for prod: ${ECR_REPO}:prod-${IMAGE_TAG}"
+        '''
       }
     }
   }
