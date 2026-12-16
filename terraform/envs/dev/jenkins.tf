@@ -73,6 +73,9 @@ resource "aws_iam_instance_profile" "jenkins" {
 
 # ---------- The server ----------
 resource "aws_instance" "jenkins" {
+  #checkov:skip=CKV_AWS_88:Public IP is outbound-only: the security group allows NO inbound traffic; access is via Session Manager. Avoids NAT gateway cost
+  #checkov:skip=CKV_AWS_135:t4g instances are EBS-optimized by default; setting it explicitly could force a stop/start of the running Jenkins server
+  #checkov:skip=CKV_AWS_126:Detailed (1-minute) monitoring adds cost; 5-minute metrics are enough for a lab CI server
   ami                         = data.aws_ssm_parameter.al2023_arm64.value
   instance_type               = "t4g.medium" # 2 vCPU / 4 GB, Graviton (ARM): builds arm64 images natively
   subnet_id                   = aws_subnet.public[0].id

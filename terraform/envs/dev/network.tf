@@ -98,8 +98,9 @@ resource "aws_default_security_group" "default" {
 # Records every connection attempt (accepted and rejected) into CloudWatch Logs.
 # (This satisfies Security Hub control EC2.6.)
 resource "aws_cloudwatch_log_group" "flow_logs" {
+  #checkov:skip=CKV_AWS_158:Lab uses AWS-managed encryption; customer-managed KMS keys (~$1/key/month) planned for prod
   name              = "/vpc/${local.name}/flow-logs"
-  retention_in_days = 14 # keep two weeks, then delete automatically to control cost
+  retention_in_days = 365 # keep one year (cheap at lab volume), then delete automatically
 }
 
 data "aws_iam_policy_document" "flow_logs_assume" {

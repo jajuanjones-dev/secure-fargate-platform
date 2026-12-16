@@ -137,3 +137,32 @@ Each entry covers what I chose, why, and what I gave up. Rewrite these in your o
 - **Least privilege:** the execution role can call `secretsmanager:GetSecretValue` on this one secret only.
 - **Rotation:** bump `secret_string_wo_version` to write a new value; automatic rotation with a Lambda is the production upgrade.
 - **Lab trade-off:** `recovery_window_in_days = 0` so destroy is immediate; production would keep 7–30 days.
+
+---
+
+# Phase 4: Jenkins pipeline
+
+## 021: Jenkins with no inbound ports
+- **Decision:** Jenkins runs on a Graviton `t4g.medium` EC2 instance in a public subnet with **zero inbound rules**. I reach the UI through **Session Manager port forwarding** (no SSH keys, no open ports, every session logged). It **polls** GitHub every ~5 minutes instead of exposing a webhook. IMDSv2 required, encrypted disk, outbound-only public IP (no NAT cost).
+- **Why:** exposed Jenkins servers are a common real-world breach path. Nothing on the internet can reach this one.
+- **Production upgrade:** run builds on ephemeral agents (Fargate/Kubernetes) so untrusted build code never runs on the controller that holds credentials.
+- **Troubleshooting:** the unlock password was rejected because copying from the remote shell picked up invisible characters. Fixed by piping the command output through `grep` into `pbcopy`.
+
+## 022: Short-lived, single-purpose roles in a separate bootstrap stack
+- **Decision:** the Jenkins instance role can only use Session Manager and assume two roles: `sfp-dev-ci-image-push` (push to one ECR repo) and `sfp-dev-deployer` (Terraform for the dev stack). Credentials expire after one hour. The profiles live in `/var/lib/jenkins/.aws/config` using `credential_source = Ec2InstanceMetadata`, so no keys are stored.
+- **Why a separate stack:** a pipeline must never change its own permissions. The roles live in `terraform/bootstrap/dev`, applied by a human only, and the deployer is explicitly **denied** from modifying itself, the push role or the Jenkins role.
+- **Deployer guardrails:** PowerUserAccess (excludes IAM/Organizations) + IAM only on `sfp-dev-*` roles, managed-policy attachment limited to two approved policies (blocks attaching AdministratorAccess), `iam:PassRole` only to ECS, EC2 and Flow Logs.
+- **Residual risk:** the deployer can still write inline policies on project roles. Mitigated by deploying only reviewed `main` code and the prod approval gate; permissions boundaries are the planned upgrade.
+
+## 023: Pipeline as code
+- **Decision:** a declarative `Jenkinsfile` in the repo, used via "Pipeline script from SCM." Images are tagged with the **git commit SHA**, so every image traces to exact code. The push stage skips existing tags (ECR tags are immutable). Each stage prints `aws sts get-caller-identity`, so the log proves which role did what.
+- **Terraform credentials** come from `AWS_PROFILE` (laptop: `dev-admin`, Jenkins: `sfp-deployer`), so the same code runs in both places.
+
+## 024: Automatic deploy to dev with a live smoke test
+- **Decision:** the pipeline runs `terraform plan -out` then `apply` with the new image tag, then polls the live site until it serves `Version: <commit>`. If it never does, the pipeline fails (and the ECS circuit breaker rolls back a bad release).
+- **Result:** pushing commit `7ffe717` deployed itself. The site moved from `v0.1.0` to `7ffe71771b06` after a ~80-second zero-downtime rolling update.
+
+## 025: Manual approval gate and build-once promotion
+- **Decision:** after dev passes, the pipeline pauses for approval that only `jjones` can give (60-minute timeout). On approval it adds a `prod-<commit>` tag to the **same image**. Nothing is rebuilt.
+- **Why:** change control before production, and what was tested is byte-for-byte what gets promoted.
+- **Scope:** deploying into the prod account (cross-account role + Terraform in prod) is the documented next phase. Chosen to control cost and scope.

@@ -14,6 +14,8 @@ ephemeral "random_password" "app" {
 }
 
 resource "aws_secretsmanager_secret" "app" {
+  #checkov:skip=CKV_AWS_149:Lab uses AWS-managed encryption; customer-managed KMS keys (~$1/key/month) planned for prod
+  #checkov:skip=CKV2_AWS_57:Rotation is manual (secret_string_wo_version); automatic rotation Lambda planned for prod
   name                    = "${local.name}/app-secret"
   description             = "Example application secret, injected into Fargate tasks at startup"
   recovery_window_in_days = 0 # lab: delete immediately on destroy. Production: 7–30 days to recover mistakes.

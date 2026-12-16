@@ -23,6 +23,7 @@ resource "aws_security_group" "alb" {
 
 # Lab trade-off: HTTP on port 80. HTTPS (443) needs a domain name + ACM certificate.
 resource "aws_vpc_security_group_ingress_rule" "alb_http" {
+  #checkov:skip=CKV_AWS_260:Public web entry point on port 80 by design; Known gap: no domain/ACM certificate in the lab, so HTTP only. HTTPS is the documented next step
   security_group_id = aws_security_group.alb.id
   description       = "HTTP from the internet"
   ip_protocol       = "tcp"
@@ -77,6 +78,10 @@ resource "aws_vpc_security_group_egress_rule" "app_to_s3" {
 
 # ---------- Load balancer (front desk) ----------
 resource "aws_lb" "app" {
+  #checkov:skip=CKV_AWS_150:Lab: deletion protection off so terraform destroy works; on in prod
+  #checkov:skip=CKV_AWS_91:WAF already logs every request to CloudWatch; ALB access logs to S3 planned for prod
+  #checkov:skip=CKV2_AWS_20:Known gap: no domain/ACM certificate in the lab, so HTTP only. HTTPS is the documented next step
+  #checkov:skip=CKV2_AWS_76:Log4j is covered by AWSManagedRulesKnownBadInputsRuleSet. This check also wants AnonymousIpList, which blocks hosting-provider IPs and would block our own Jenkins smoke test from EC2
   name               = "${local.name}-alb"
   load_balancer_type = "application"
   internal           = false
@@ -90,6 +95,7 @@ resource "aws_lb" "app" {
 }
 
 resource "aws_lb_target_group" "app" {
+  #checkov:skip=CKV_AWS_378:ALB to task traffic stays inside the private VPC; end-to-end TLS planned with HTTPS
   name                 = "${local.name}-app"
   port                 = 3000
   protocol             = "HTTP"
@@ -107,6 +113,8 @@ resource "aws_lb_target_group" "app" {
 }
 
 resource "aws_lb_listener" "http" {
+  #checkov:skip=CKV_AWS_2:Known gap: no domain/ACM certificate in the lab, so HTTP only. HTTPS is the documented next step
+  #checkov:skip=CKV_AWS_103:Known gap: no domain/ACM certificate in the lab, so HTTP only. HTTPS is the documented next step
   load_balancer_arn = aws_lb.app.arn
   port              = 80
   protocol          = "HTTP"
@@ -119,12 +127,14 @@ resource "aws_lb_listener" "http" {
 
 # ---------- ECS cluster + logs ----------
 resource "aws_ecs_cluster" "main" {
+  #checkov:skip=CKV_AWS_65:Container Insights adds CloudWatch cost; app logs and ALB health checks used in the lab
   name = "${local.name}-cluster"
 }
 
 resource "aws_cloudwatch_log_group" "app" {
+  #checkov:skip=CKV_AWS_158:Lab uses AWS-managed encryption; customer-managed KMS keys (~$1/key/month) planned for prod
   name              = "/ecs/${local.name}-app"
-  retention_in_days = 14
+  retention_in_days = 365
 }
 
 # ---------- IAM roles ----------

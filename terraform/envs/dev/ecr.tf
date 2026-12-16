@@ -5,6 +5,7 @@
 # =====================================================================
 
 resource "aws_ecr_repository" "app" {
+  #checkov:skip=CKV_AWS_136:Lab uses AWS-managed encryption; customer-managed KMS keys (~$1/key/month) planned for prod
   name = "sfp-app"
 
   # IMMUTABLE: once a tag (e.g. a git commit SHA) is pushed, it can never be

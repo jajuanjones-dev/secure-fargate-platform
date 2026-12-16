@@ -2,11 +2,15 @@
 // Secure Fargate Platform: CI/CD pipeline (pipeline as code)
 //
 // Steps 18-19: on every push to main
+//   0. IaC scan: Checkov checks the Terraform for misconfigurations    [SECURITY GATE]
 //   1. Version : tag = the git commit SHA (every image traces back to exact code)
 //   2. Build   : docker build (native ARM64 on the Graviton Jenkins server)
 //   3. Push    : borrow the push-only role and push to ECR (skips if the tag exists,
 //                because tags are immutable)
-//   4. Deploy  : borrow the deployer role and run Terraform with the new image tag
+//   3b. Image gate: block if ECR's scan finds CRITICAL or HIGH CVEs   [SECURITY GATE]
+//   4. Deploy  : borrow the deployer role, terraform plan, then
+//      IAM gate : IAM Access Analyzer validates every IAM policy        [SECURITY GATE]
+//      then terraform apply
 //   5. Smoke   : wait until the live dev site reports the new version
 //   6. Approve : a named human must approve before anything is promoted
 //   7. Promote : tag the tested image as prod-<sha> (approved for prod).
@@ -33,6 +37,17 @@ pipeline {
   }
 
   stages {
+    stage('Security: IaC scan (Checkov)') {
+      steps {
+        // Any NEW misconfiguration fails the build. Accepted risks are skipped
+        // inline in the .tf files with a written reason (#checkov:skip=ID:reason).
+        sh '''
+          docker run --rm -v "$WORKSPACE:/src" -w /src bridgecrew/checkov:latest \
+            -d terraform/envs/dev --framework terraform --compact --quiet --skip-download
+        '''
+      }
+    }
+
     stage('Version') {
       steps {
         script {
@@ -71,6 +86,39 @@ pipeline {
       }
     }
 
+    stage('Security: image scan gate') {
+      environment {
+        AWS_PROFILE = 'sfp-ci-push'
+      }
+      steps {
+        sh '''
+          set -e
+          echo "Waiting for ECR's vulnerability scan of ${IMAGE_TAG}..."
+          for i in $(seq 1 30); do
+            STATUS=$(aws ecr describe-image-scan-findings --repository-name sfp-app \
+              --image-id imageTag="${IMAGE_TAG}" --query 'imageScanStatus.status' --output text 2>/dev/null || echo PENDING)
+            echo "Scan status: ${STATUS}"
+            case "$STATUS" in
+              COMPLETE|ACTIVE) break ;;
+              FAILED|UNSUPPORTED_IMAGE|FINDINGS_UNAVAILABLE) echo "Scan could not run: failing closed"; exit 1 ;;
+            esac
+            sleep 10
+          done
+
+          COUNTS=$(aws ecr describe-image-scan-findings --repository-name sfp-app \
+            --image-id imageTag="${IMAGE_TAG}" --query 'imageScanFindings.findingSeverityCounts' --output json)
+          echo "Findings by severity: ${COUNTS}"
+          echo "${COUNTS}" | python3 -c '
+import json, sys
+c = json.load(sys.stdin) or {}
+bad = c.get("CRITICAL", 0) + c.get("HIGH", 0)
+print("CRITICAL+HIGH findings:", bad)
+sys.exit(1 if bad else 0)
+'
+        '''
+      }
+    }
+
     stage('Deploy to dev') {
       environment {
         AWS_PROFILE = 'sfp-deployer' // borrowed badge: can deploy the dev stack, can't change its own permissions
@@ -82,6 +130,11 @@ pipeline {
             aws sts get-caller-identity --query Arn --output text
             terraform init -input=false
             terraform plan -input=false -var "app_image_tag=${IMAGE_TAG}" -out=tfplan
+
+            echo "Security gate: IAM Access Analyzer policy validation"
+            terraform show -json tfplan > plan.json
+            python3 "$WORKSPACE/ci/validate_iam_policies.py" plan.json
+
             terraform apply -input=false tfplan
           '''
         }

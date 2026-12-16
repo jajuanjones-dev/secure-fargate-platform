@@ -129,8 +129,9 @@ resource "aws_wafv2_web_acl_association" "app" {
 
 # Log every request WAF evaluates (allowed and blocked). The name MUST start with "aws-waf-logs-".
 resource "aws_cloudwatch_log_group" "waf" {
+  #checkov:skip=CKV_AWS_158:Lab uses AWS-managed encryption; customer-managed KMS keys (~$1/key/month) planned for prod
   name              = "aws-waf-logs-${local.name}"
-  retention_in_days = 14
+  retention_in_days = 365
 }
 
 resource "aws_wafv2_web_acl_logging_configuration" "app" {
