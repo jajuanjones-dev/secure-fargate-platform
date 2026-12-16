@@ -239,11 +239,3 @@ resource "aws_ecs_service" "app" {
   depends_on = [aws_lb_listener.http]
 }
 
-# DEMO ONLY: opens SSH to the whole internet. Checkov should block this.
-resource "aws_vpc_security_group_ingress_rule" "demo_bad_ssh" {
-  security_group_id = aws_security_group.app.id
-  ip_protocol       = "tcp"
-  from_port         = 22
-  to_port           = 22
-  cidr_ipv4         = "0.0.0.0/0"
-}
