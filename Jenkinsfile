@@ -94,23 +94,28 @@ pipeline {
         sh '''
           set -e
           echo "Waiting for ECR's vulnerability scan of ${IMAGE_TAG}..."
+          DONE=no
           for i in $(seq 1 30); do
             STATUS=$(aws ecr describe-image-scan-findings --repository-name sfp-app \
               --image-id imageTag="${IMAGE_TAG}" --query 'imageScanStatus.status' --output text 2>/dev/null || echo PENDING)
             echo "Scan status: ${STATUS}"
             case "$STATUS" in
-              COMPLETE|ACTIVE) break ;;
+              COMPLETE|ACTIVE) DONE=yes; break ;;
               FAILED|UNSUPPORTED_IMAGE|FINDINGS_UNAVAILABLE) echo "Scan could not run: failing closed"; exit 1 ;;
             esac
             sleep 10
           done
+          if [ "$DONE" != yes ]; then echo "Scan never finished: failing closed"; exit 1; fi
 
+          # ECR leaves out the severity counts entirely when there are zero findings,
+          # so an empty or null answer after a COMPLETE scan means "nothing found".
           COUNTS=$(aws ecr describe-image-scan-findings --repository-name sfp-app \
-            --image-id imageTag="${IMAGE_TAG}" --query 'imageScanFindings.findingSeverityCounts' --output json)
-          echo "Findings by severity: ${COUNTS}"
+            --image-id imageTag="${IMAGE_TAG}" --query 'imageScanFindings.findingSeverityCounts' --output json || true)
+          echo "Findings by severity: ${COUNTS:-none}"
           echo "${COUNTS}" | python3 -c '
 import json, sys
-c = json.load(sys.stdin) or {}
+raw = sys.stdin.read().strip()
+c = json.loads(raw) if raw and raw != "null" else {}
 bad = c.get("CRITICAL", 0) + c.get("HIGH", 0)
 print("CRITICAL+HIGH findings:", bad)
 sys.exit(1 if bad else 0)
