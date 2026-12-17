@@ -8,3 +8,10 @@ crash.log
 *.tfvars
 *.tfplan
 tfplan
+
+# Python-generated files
+__pycache__/
+*.py[cod]
+
+# Generated Lambda deployment package
+/lambda/security_group_remediation.zip

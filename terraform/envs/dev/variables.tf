@@ -14,7 +14,7 @@ variable "enable_interface_endpoints" {
 variable "app_image_tag" {
   description = "Which image version to run. Jenkins will set this to the git commit SHA in Phase 4."
   type        = string
-  default     = "v0.1.0"
+  default     = "d12afba7539d"
 }
 
 variable "app_desired_count" {
